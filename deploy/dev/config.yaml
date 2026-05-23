@@ -1,0 +1,23 @@
+server:
+  host: "0.0.0.0"
+  port: 10020
+
+database:
+  host: "mysql"
+  port: 3306
+  user: "acme"
+  password: "acme_pass"
+  dbname: "acme_console"
+
+jwt:
+  secret: "docker-development-only-secret-change-in-production"
+  expire_hours: 24
+
+acme:
+  dns:
+    resolvers: "8.8.8.8:53,1.1.1.1:53"
+    timeout: "10s"
+
+# Empty in development so certificate operations use the local mock workflow.
+encryption:
+  master_key: ""

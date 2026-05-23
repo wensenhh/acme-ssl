@@ -1,0 +1,72 @@
+name: ACME-Console-dev
+
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: acme_root_pass
+      MYSQL_DATABASE: acme_console
+      MYSQL_USER: acme
+      MYSQL_PASSWORD: acme_pass
+    ports:
+      - "3307:3306"
+    volumes:
+      - dev_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-pacme_root_pass"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ../..
+      dockerfile: deploy/dev/Dockerfile.backend
+    ports:
+      - "10020:10020"
+    volumes:
+      - ../..:/app
+      - ./config.yaml:/app/configs/config.dev.yaml:ro
+      - go_mod_cache:/go/pkg/mod
+      - go_build_cache:/root/.cache/go-build
+    command: ["air", "-c", ".air.toml.example"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:10020/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 120s
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    stdin_open: true
+    tty: true
+
+  frontend:
+    build:
+      context: ../..
+      dockerfile: deploy/dev/Dockerfile.frontend
+    ports:
+      - "3200:3200"
+    volumes:
+      - ../../web:/app
+      - frontend_node_modules:/app/node_modules
+    environment:
+      - VITE_API_URL=http://backend:10020
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    stdin_open: true
+    tty: true
+
+volumes:
+  dev_mysql_data:
+  go_mod_cache:
+  go_build_cache:
+  frontend_node_modules:
