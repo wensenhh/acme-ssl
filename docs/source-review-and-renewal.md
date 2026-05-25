@@ -135,3 +135,43 @@ docker compose -f deploy/docker-compose.yaml ps
 2. 以 Staging CA 和测试域名在生产形态配置中验证 DNS-01 签发，再开启自动续签并通过“立即续期”检查挑战更新、日志和证书到期时间变化。
 3. 以 HTTP-01 测试域名发布页面给出的挑战文件，检查下一调度周期或重新启动服务触发的续期验证。
 4. 检查续期后原证书在新证书签发前始终可下载，成功续期的证书在后续过期窗口能再次发起续期。
+
+### 6.1 自动化测试
+
+续期状态机已有单元测试覆盖，不需要真实域名、DNS 或 CA：
+
+```bash
+go test ./internal/service -run Renewal -count=1 -v
+go test ./...
+```
+
+测试用例覆盖：
+
+| 用例 | 验证点 |
+| --- | --- |
+| `TestRenewalService_CheckAndRenew_InitiatesEligibleCertificate` | 已签发证书进入续期窗口后，会创建续期订单并停留在 `pending`，旧证书仍为 `ready` |
+| `TestRenewalService_CheckAndRenew_CompletesDNSRenewal` | `dns_ready` 状态会调用续期签发入口，成功后写入新证书、更新到期时间并记录 `completed/success` 日志 |
+| `TestRenewalService_CheckAndRenew_FinalizeFailureKeepsIssuedCertificateUsable` | CA 验证失败只影响续期状态和重试次数，不会把旧证书标记为失败或覆盖旧证书内容 |
+| `TestRenewalService_ProcessPendingHTTPChallengeAfterGracePeriod` | HTTP-01 续期在挑战文件发布窗口后进入 `http_ready` |
+| `TestRenewalService_TriggerRenewalRejectsInProgressOrder` | 已有续期订单进行中时，重复点击“立即续期”会被拒绝 |
+
+### 6.2 人工判断续签是否成功
+
+在页面上判断续签成功，看三处即可：
+
+1. “续期状态”从 `等待验证配置` / `等待 CA 验证` 变为 `completed` 对应的完成状态。
+2. “续期日志”出现 `COMPLETED` 且结果为成功，日志里有替换前后的过期时间。
+3. 证书详情中的到期时间变为新证书的到期时间，下载证书包后证书和私钥仍能配对。
+
+在数据库中可辅助确认：
+
+```sql
+SELECT id, status, renewal_status, renewal_attempts, expires_at
+FROM certificates
+WHERE id = <证书ID>;
+
+SELECT action, status, message, old_expires_at, new_expires_at, created_at
+FROM renewal_logs
+WHERE certificate_id = <证书ID>
+ORDER BY created_at DESC;
+```

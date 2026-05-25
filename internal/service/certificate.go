@@ -8,16 +8,28 @@ import (
 	"strings"
 	"time"
 
+	acmecore "github.com/imkerbos/ACME-Console/internal/acme"
 	"github.com/imkerbos/ACME-Console/internal/model"
 	"github.com/imkerbos/ACME-Console/internal/pagination"
 	"gorm.io/gorm"
 )
 
+type certificateIssuer interface {
+	CreateOrderWithOptions(certID uint, email string, domains []string, keyType string, keySize int, challengeType string, caEnv string) error
+	CreateRenewalOrderWithOptions(certID uint, email string, domains []string, keyType string, keySize int, challengeType string, caEnv string) error
+	FinalizeOrder(certID uint) error
+	FinalizeRenewalOrder(certID uint) error
+	RetryOrder(certID uint) error
+	RevokeCertificate(certID uint) error
+	PreVerifyDNS(certID uint) ([]acmecore.DNSCheckResult, bool, error)
+	GetCertificateBundle(certID uint, format DownloadFormat, password string) ([]byte, string, error)
+}
+
 type CertificateService struct {
 	db      *gorm.DB
 	acmeSvc *AcmeShService // Legacy mock service (deprecated)
-	legoSvc *LegoService   // Real ACME service
-	useLego bool           // Whether to use real ACME (lego) or mock
+	legoSvc certificateIssuer
+	useLego bool // Whether to use real ACME (lego) or mock
 }
 
 func NewCertificateService(db *gorm.DB, acmeSvc *AcmeShService) *CertificateService {
