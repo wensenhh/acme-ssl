@@ -267,6 +267,34 @@ func TestRenewalService_CheckAndRenew_FinalizesImmediatelyWhenNoValidationIsNeed
 	}
 }
 
+func TestRenewalService_TriggerRenewal_FinalizesImmediatelyWhenNoValidationIsNeeded(t *testing.T) {
+	db, renewalSvc, issuer := newRenewalTestService(t)
+	oldExpiresAt := time.Now().AddDate(0, 0, 45)
+	cert := createReadyRenewalCert(t, db, model.RenewalStatusIdle, model.ChallengeTypeDNS01, oldExpiresAt)
+	issuer.skipChallenge = true
+
+	if err := renewalSvc.TriggerRenewal(cert.ID); err != nil {
+		t.Fatalf("TriggerRenewal() error = %v", err)
+	}
+
+	got := getCertificate(t, db, cert.ID)
+	if got.RenewalStatus != model.RenewalStatusCompleted {
+		t.Fatalf("renewal status = %s, want %s", got.RenewalStatus, model.RenewalStatusCompleted)
+	}
+	if got.ExpiresAt == nil || !got.ExpiresAt.After(oldExpiresAt) {
+		t.Fatalf("expires_at = %v, want after old expiry %v", got.ExpiresAt, oldExpiresAt)
+	}
+	if issuer.createRenewCalls != 1 {
+		t.Fatalf("CreateRenewalOrderWithOptions calls = %d, want 1", issuer.createRenewCalls)
+	}
+	if issuer.finalizeCalls != 1 {
+		t.Fatalf("FinalizeRenewalOrder calls = %d, want 1", issuer.finalizeCalls)
+	}
+	if logs := countRenewalLogs(t, db, cert.ID, "completed", "success"); logs != 1 {
+		t.Fatalf("completed success logs = %d, want 1", logs)
+	}
+}
+
 func TestRenewalService_CheckAndRenew_FinalizeFailureKeepsIssuedCertificateUsable(t *testing.T) {
 	db, renewalSvc, issuer := newRenewalTestService(t)
 	if err := renewalSvc.settingSvc.Set(model.SettingRenewalMaxAttempts, "1"); err != nil {

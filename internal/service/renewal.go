@@ -242,40 +242,49 @@ func (s *RenewalService) processDNSReadyCertificates() error {
 	}
 
 	for _, cert := range certs {
-		oldExpiresAt := cert.ExpiresAt
-
-		if !s.certSvc.useLego || s.certSvc.legoSvc == nil {
-			s.updateRenewalStatus(cert.ID, model.RenewalStatusFailed, true)
-			s.logRenewal(cert.ID, "completed", "failed", "lego service not available", oldExpiresAt, nil)
-			continue
+		if err := s.finalizeRenewalCertificate(cert); err != nil {
+			logger.Error("Failed to process renewal-ready certificate", logger.Uint("cert_id", cert.ID), logger.Err(err))
 		}
-
-		if err := s.certSvc.legoSvc.FinalizeRenewalOrder(cert.ID); err != nil {
-			logger.Error("Failed to finalize renewal",
-				logger.Uint("cert_id", cert.ID), logger.Err(err),
-			)
-			s.updateRenewalStatus(cert.ID, model.RenewalStatusFailed, true)
-			s.logRenewal(cert.ID, "completed", "failed", err.Error(), oldExpiresAt, nil)
-			s.sendRenewalNotification(cert.ID, "renewal_failed")
-			continue
-		}
-
-		renewed, err := s.certSvc.GetByID(cert.ID)
-		if err != nil {
-			logger.Error("Failed to reload renewed cert", logger.Err(err))
-			continue
-		}
-
-		s.db.Model(&model.Certificate{}).Where("id = ?", cert.ID).Updates(map[string]any{
-			"renewal_status":   model.RenewalStatusCompleted,
-			"renewal_attempts": 0,
-		})
-
-		s.logRenewal(cert.ID, "completed", "success", "Certificate renewed", oldExpiresAt, renewed.ExpiresAt)
-		s.sendRenewalNotification(cert.ID, "renewal_completed")
-		logger.Info("Certificate renewed successfully", logger.Uint("cert_id", cert.ID))
 	}
 
+	return nil
+}
+
+func (s *RenewalService) finalizeRenewalCertificate(cert model.Certificate) error {
+	oldExpiresAt := cert.ExpiresAt
+
+	if !s.certSvc.useLego || s.certSvc.legoSvc == nil {
+		s.updateRenewalStatus(cert.ID, model.RenewalStatusFailed, true)
+		s.logRenewal(cert.ID, "completed", "failed", "lego service not available", oldExpiresAt, nil)
+		return fmt.Errorf("lego service not available")
+	}
+
+	if err := s.certSvc.legoSvc.FinalizeRenewalOrder(cert.ID); err != nil {
+		logger.Error("Failed to finalize renewal",
+			logger.Uint("cert_id", cert.ID), logger.Err(err),
+		)
+		s.updateRenewalStatus(cert.ID, model.RenewalStatusFailed, true)
+		s.logRenewal(cert.ID, "completed", "failed", err.Error(), oldExpiresAt, nil)
+		s.sendRenewalNotification(cert.ID, "renewal_failed")
+		return err
+	}
+
+	renewed, err := s.certSvc.GetByID(cert.ID)
+	if err != nil {
+		logger.Error("Failed to reload renewed cert", logger.Err(err))
+		return err
+	}
+
+	if err := s.db.Model(&model.Certificate{}).Where("id = ?", cert.ID).Updates(map[string]any{
+		"renewal_status":   model.RenewalStatusCompleted,
+		"renewal_attempts": 0,
+	}).Error; err != nil {
+		return err
+	}
+
+	s.logRenewal(cert.ID, "completed", "success", "Certificate renewed", oldExpiresAt, renewed.ExpiresAt)
+	s.sendRenewalNotification(cert.ID, "renewal_completed")
+	logger.Info("Certificate renewed successfully", logger.Uint("cert_id", cert.ID))
 	return nil
 }
 
@@ -382,5 +391,18 @@ func (s *RenewalService) TriggerRenewal(certID uint) error {
 		return fmt.Errorf("failed to prepare renewal: %w", err)
 	}
 
-	return s.initiateRenewal(&cert)
+	if err := s.initiateRenewal(&cert); err != nil {
+		return err
+	}
+
+	var renewedOrder model.Certificate
+	if err := s.db.First(&renewedOrder, certID).Error; err != nil {
+		return fmt.Errorf("failed to reload renewal order: %w", err)
+	}
+	if renewedOrder.RenewalStatus == model.RenewalStatusDNSReady ||
+		renewedOrder.RenewalStatus == model.RenewalStatusHTTPReady {
+		return s.finalizeRenewalCertificate(renewedOrder)
+	}
+
+	return nil
 }
