@@ -137,6 +137,9 @@ func (s *LegoService) createOrderWithOptions(certID uint, email string, domains 
 			s.setError(certID, fmt.Sprintf("Failed to get authorization: %v", err))
 			return fmt.Errorf("failed to get authorization: %w", err)
 		}
+		if authz.Status == officialAcme.StatusValid {
+			continue
+		}
 
 		switch challengeType {
 		case string(model.ChallengeTypeHTTP01):

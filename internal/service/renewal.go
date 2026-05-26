@@ -124,23 +124,48 @@ func (s *RenewalService) initiateRenewal(cert *model.Certificate) error {
 		return fmt.Errorf("lego service not available, cannot renew")
 	}
 
-	// Update renewal status to pending (waiting for DNS)
 	now := time.Now()
-	s.db.Model(cert).Updates(map[string]any{
-		"renewal_status":  model.RenewalStatusPending,
-		"last_renewal_at": &now,
-	})
-
+	renewalStatus := model.RenewalStatusPending
+	pendingChallenges := s.pendingChallengeCount(cert.ID)
 	message := "Renewal order created, waiting for DNS update"
 	if cert.ChallengeMode == model.ChallengeTypeHTTP01 {
 		message = "Renewal order created, waiting for HTTP challenge file deployment"
 	}
+	if pendingChallenges == 0 {
+		// The CA may reuse still-valid authorizations for the same account.
+		// In that case no new validation material is needed and the order can
+		// proceed directly to the finalize phase.
+		renewalStatus = model.RenewalStatusDNSReady
+		if cert.ChallengeMode == model.ChallengeTypeHTTP01 {
+			renewalStatus = model.RenewalStatusHTTPReady
+		}
+		message = "Renewal order created; existing ACME authorization is still valid"
+	}
+
+	s.db.Model(cert).Updates(map[string]any{
+		"renewal_status":  renewalStatus,
+		"last_renewal_at": &now,
+	})
+
 	s.logRenewal(cert.ID, "initiated", "success", message, cert.ExpiresAt, nil)
 
-	// Send notification with new TXT records
-	s.sendRenewalNotification(cert.ID, "renewal_started")
+	if pendingChallenges > 0 {
+		// Send notification with new TXT/HTTP validation material.
+		s.sendRenewalNotification(cert.ID, "renewal_started")
+	}
 
 	return nil
+}
+
+func (s *RenewalService) pendingChallengeCount(certID uint) int64 {
+	var count int64
+	if err := s.db.Model(&model.Challenge{}).
+		Where("certificate_id = ? AND status = ?", certID, model.ChallengeStatusPending).
+		Count(&count).Error; err != nil {
+		logger.Error("Failed to count renewal challenges", logger.Uint("cert_id", certID), logger.Err(err))
+		return 0
+	}
+	return count
 }
 
 // processPendingCertificates checks DNS for certificates waiting on TXT record updates.

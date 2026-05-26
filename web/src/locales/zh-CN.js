@@ -189,7 +189,7 @@ export default {
     renewNow: '立即续期',
     renewalStatus: '续期状态',
     statusIdle: '空闲',
-    statusPending: '等待验证配置',
+    statusPending: '等待新验证配置',
     statusDnsReady: 'DNS 已就绪',
     statusHttpReady: '等待 CA 验证',
     statusCompleted: '已完成',

@@ -19,6 +19,7 @@ type fakeCertificateIssuer struct {
 	createRenewCalls int
 	finalizeCalls    int
 	finalizeErr      error
+	skipChallenge    bool
 }
 
 func (f *fakeCertificateIssuer) CreateOrderWithOptions(certID uint, email string, domains []string, keyType string, keySize int, challengeType string, caEnv string) error {
@@ -33,6 +34,9 @@ func (f *fakeCertificateIssuer) CreateRenewalOrderWithOptions(certID uint, email
 		"order_expires_at": &orderExpiresAt,
 	}).Error; err != nil {
 		return err
+	}
+	if f.skipChallenge {
+		return nil
 	}
 
 	challenge := model.Challenge{
@@ -226,6 +230,34 @@ func TestRenewalService_CheckAndRenew_CompletesDNSRenewal(t *testing.T) {
 	}
 	if got.ExpiresAt == nil || !got.ExpiresAt.After(oldExpiresAt) {
 		t.Fatalf("expires_at = %v, want after old expiry %v", got.ExpiresAt, oldExpiresAt)
+	}
+	if issuer.finalizeCalls != 1 {
+		t.Fatalf("FinalizeRenewalOrder calls = %d, want 1", issuer.finalizeCalls)
+	}
+	if logs := countRenewalLogs(t, db, cert.ID, "completed", "success"); logs != 1 {
+		t.Fatalf("completed success logs = %d, want 1", logs)
+	}
+}
+
+func TestRenewalService_CheckAndRenew_FinalizesImmediatelyWhenNoValidationIsNeeded(t *testing.T) {
+	db, renewalSvc, issuer := newRenewalTestService(t)
+	oldExpiresAt := time.Now().AddDate(0, 0, 10)
+	cert := createReadyRenewalCert(t, db, model.RenewalStatusIdle, model.ChallengeTypeDNS01, oldExpiresAt)
+	issuer.skipChallenge = true
+
+	if err := renewalSvc.CheckAndRenew(); err != nil {
+		t.Fatalf("CheckAndRenew() error = %v", err)
+	}
+
+	got := getCertificate(t, db, cert.ID)
+	if got.RenewalStatus != model.RenewalStatusCompleted {
+		t.Fatalf("renewal status = %s, want %s", got.RenewalStatus, model.RenewalStatusCompleted)
+	}
+	if got.ExpiresAt == nil || !got.ExpiresAt.After(oldExpiresAt) {
+		t.Fatalf("expires_at = %v, want after old expiry %v", got.ExpiresAt, oldExpiresAt)
+	}
+	if issuer.createRenewCalls != 1 {
+		t.Fatalf("CreateRenewalOrderWithOptions calls = %d, want 1", issuer.createRenewCalls)
 	}
 	if issuer.finalizeCalls != 1 {
 		t.Fatalf("FinalizeRenewalOrder calls = %d, want 1", issuer.finalizeCalls)

@@ -189,7 +189,7 @@ export default {
     renewNow: 'Renew Now',
     renewalStatus: 'Renewal Status',
     statusIdle: 'Idle',
-    statusPending: 'Waiting for Validation Setup',
+    statusPending: 'Waiting for New Validation Setup',
     statusDnsReady: 'DNS Ready',
     statusHttpReady: 'Ready for CA Validation',
     statusCompleted: 'Completed',
